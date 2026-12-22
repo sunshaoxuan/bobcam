@@ -60,3 +60,10 @@ install.bat
 .env
 .env.*
 .ruff_cache/
+
+*.dylib
+*.app/
+*.dmg
+*.icns
+*.so
+*.partial

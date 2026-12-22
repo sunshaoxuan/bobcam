@@ -1,9 +1,8 @@
-from pathlib import Path
+from .platforms import ROOT, providers
 
 import cv2
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
 
 
 class FaceEngine:
@@ -15,8 +14,7 @@ class FaceEngine:
 
         self.config = config
         config.headless = True
-        config.execution_providers = [p for p in ("DmlExecutionProvider", "CPUExecutionProvider")
-                                      if p in ort.get_available_providers()]
+        config.execution_providers = providers(ort.get_available_providers())
         for file in ("buffalo_l/det_10g.onnx", "buffalo_l/w600k_r50.onnx", "inswapper_128_fp16.onnx"):
             if not (ROOT / "models" / file).is_file():
                 raise FileNotFoundError("缺少换脸模型 " + file)

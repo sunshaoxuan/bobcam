@@ -1,8 +1,8 @@
 # BobCam
 
-BobCam 是面向 Windows x64 的本地实时换脸、变声与录制工具。它将 Deep-Live-Cam 的人脸融合、W-Okada VCClient 的 RVC 变声和 Signalsmith Stretch 的音调调节放在同一个中文桌面窗口内。
+BobCam 是面向 Windows x64、Apple Silicon 和 Intel Mac 的本地实时换脸、变声与录制工具。它将 Deep-Live-Cam 的人脸融合、W-Okada VCClient 的 RVC 变声和 Signalsmith Stretch 的音调调节放在同一个中文桌面窗口内。
 
-**当前版本**见 [VERSION](VERSION)，改动记录见 [CHANGELOG](CHANGELOG.md)。仓库仅提供源码、配置、测试和文档。Windows 程序、模型、录制文件与编译缓存均不随 Git 分发。
+**当前版本**见 [VERSION](VERSION)，改动记录见 [CHANGELOG](CHANGELOG.md)。仓库仅提供源码、配置、测试和文档。Windows 与 macOS 程序、模型、录制文件与编译缓存均不随 Git 分发。
 
 ## 先看使用场景
 
@@ -17,7 +17,9 @@ BobCam 是面向 Windows x64 的本地实时换脸、变声与录制工具。它
 
 ## 快速开始
 
-已有便携版时，完整解压到可写目录，保留同级的 `app` 目录，双击 `BobCam.exe`。先用「开始预览」检查测试图和电平，停止后再选真实设备。使用「停止并保存」结束录制。
+Mac 用户请先阅读 [macOS 使用与构建](docs/macos.md)，按芯片选择 arm64 或 x86_64 测试包。
+
+Windows 已有便携版时，完整解压到可写目录，保留同级的 `app` 目录，双击 `BobCam.exe`。先用「开始预览」检查测试图和电平，停止后再选真实设备。使用「停止并保存」结束录制。
 
 从源码运行时，请准备 Windows x64、Python 3.11、uv、Git 和含 ffprobe 的 FFmpeg。在 PowerShell 中执行：
 

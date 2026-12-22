@@ -12,7 +12,9 @@ import numpy as np
 import requests
 from websockets.sync.client import connect
 
-HOME = Path(__file__).resolve().parents[1] / "models" / "voice"
+from .platforms import ROOT, USER, FLAGS, MAC, MAC_INTEL, voice_backend
+
+HOME = ROOT / "models/voice"
 RATE = 48000
 BLOCK = 7680
 
@@ -37,11 +39,18 @@ class Voice:
             sock.bind(("127.0.0.1", 0))
             port = str(sock.getsockname()[1])
         self.host = "127.0.0.1:" + port
+        program = HOME / ("engine/vcclient-server" if MAC else "engine/vcclient-server.exe")
+        data = USER / "voice" if MAC else HOME / "data"
+        extra = []
+        if MAC:
+            data.mkdir(parents=True, exist_ok=True)
+            extra = ["--hubert", HOME / "data/shared/hubert_base.pt",
+                     "--rmvpe", HOME / "data/shared/rmvpe.pt"]
         self.server = subprocess.Popen(
-            [HOME / "engine/vcclient-server.exe", "--listen", "127.0.0.1",
-             "--port", port, "--data-dir", HOME / "data",
+            [program, *extra, "--listen", "127.0.0.1",
+             "--port", port, "--data-dir", data,
              "--token", self.http.headers["Authorization"].split()[1]],
-            creationflags=subprocess.CREATE_NO_WINDOW)
+            creationflags=FLAGS)
         try:
             for _ in range(80):
                 if self.server.poll() is not None:
@@ -80,7 +89,7 @@ class Voice:
                                   headers={"Content-Type": "application/octet-stream"})["model"]
         self.call(f"models/{model['id']}/select", "POST")
         self.call("route", "PUT", json={"input": "ws", "output": "ws"})
-        backend = "cpu"
+        backend = voice_backend(self.info)
         self.has_f0 = model["has_f0"]
         self.pitch = pitch
         self.call("settings", "PATCH", json={"backend": backend, "pitch_shift": pitch,
@@ -120,3 +129,10 @@ class Voice:
         if dropped or n != BLOCK or len(msg) != 24 + n * 4:
             raise ValueError("RVC 音频块丢失或长度错误")
         return np.frombuffer(msg, "<f4", offset=24).copy()
+
+
+def voice_engine():
+    if MAC_INTEL:
+        from .intel_voice import IntelVoice
+        return IntelVoice()
+    return Voice()

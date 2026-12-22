@@ -1,5 +1,12 @@
 # BobCam 更新记录
 
+## 1.1.0
+
+- 新增 Apple Silicon 与 Intel Mac 两种 macOS 14+ 交叉构建目标，保留 Windows x64。
+- Mac 版接入 AVFoundation、Core ML、VideoToolbox 及独立用户数据目录。
+- Apple 芯片版使用 VCClient Metal 服务，Intel 版使用 VCClient CPU 核心和用户导入的 RVC v2 模型。
+- 当前 Mac 包尚未签名、公证或完成 Mac 实机验收。
+
 ## 1.0.0
 
 首个 Windows x64 源码基线。

@@ -1,4 +1,4 @@
-"""Native Windows controls for the local Deep-Live-Cam studio."""
+"""Native desktop controls for the local Deep-Live-Cam studio."""
 import sys
 from pathlib import Path
 
@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
     QHBoxLayout, QLabel, QMainWindow, QProgressBar, QPushButton, QSlider, QVBoxLayout, QWidget)
 
 from .media import OUTPUT, Options, Session
+from .platforms import camera_backend
 from .voice import HOME
 from .version import VERSION
 
@@ -238,7 +239,7 @@ class Studio(QMainWindow):
         self.sink.addItem("关闭监听", None)
         try:
             from cv2_enumerate_cameras import enumerate_cameras
-            for cam in enumerate_cameras(cv2.CAP_DSHOW):
+            for cam in enumerate_cameras(camera_backend(cv2)):
                 self.camera.addItem(cam.name, cam.index)
             if self.camera.count() == 1:
                 self.note.setText("未检测到摄像头。可用测试信号预览，或选择本地视频。声音取自右侧输入。")
@@ -274,7 +275,7 @@ class Studio(QMainWindow):
             box.setCurrentIndex(box.findData(path))
 
     def open_folder(self):
-        OUTPUT.mkdir(exist_ok=True)
+        OUTPUT.mkdir(exist_ok=True, parents=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(OUTPUT)))
 
     def toggle(self, record):

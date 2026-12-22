@@ -1,11 +1,12 @@
-"""Private entry point of the portable Windows build."""
+"""Private entry point of the portable desktop builds."""
 import os
 from pathlib import Path
 import sys
 import traceback
 
-APP = Path(__file__).resolve().parents[1]
-BASE = APP.parent
+from .platforms import ROOT as APP, MAC, MAC_INTEL, USER
+
+BASE = USER if MAC else APP.parent
 
 
 def verify(app, window):
@@ -23,9 +24,9 @@ def verify(app, window):
     import sounddevice  # noqa: F401
     from .face import FaceEngine
     from .media import Recorder, Pitch, RATE
-    from .voice import Voice, HOME, BLOCK
+    from .voice import voice_engine, HOME, BLOCK
 
-    assert Path(shutil.which("ffmpeg")).resolve() == APP / "ffmpeg.exe"
+    assert Path(shutil.which("ffmpeg")).resolve() == APP / ("ffmpeg" if MAC else "ffmpeg.exe")
     assert all(Path(p).resolve().is_relative_to(APP) for p in sys.path), sys.path
     assert window.camera.currentData() == -1 and window.mic.currentData() == -1
     window.play.click()
@@ -49,11 +50,16 @@ def verify(app, window):
     assert found and np.any(image != result)
     effect = Pitch(RATE)
     outputs = []
-    with Voice() as v:
-        backend = v.start(HOME / "JVNV_F1.pth", 0, threading.Event())
+    from contextlib import nullcontext
+    model = USER / "verify.pth" if MAC_INTEL else HOME / "JVNV_F1.pth"
+    backend = "not tested: no user model"
+    with (voice_engine() if model.is_file() else nullcontext()) as v:
+        if v:
+            backend = v.start(model, 0, threading.Event())
         for i in range(12):
             x = (.2*np.sin(2*np.pi*220*(np.arange(BLOCK) + i*BLOCK)/RATE)).astype("f")
-            outputs.append(v.convert(effect.process(x, 2), 1))
+            pcm = effect.process(x, 2)
+            outputs.append(v.convert(pcm, 1) if v else pcm)
     assert max(abs(outputs[-1])) > .0001
     with tempfile.TemporaryDirectory(dir=BASE) as tmp:
         recorder = Recorder((640, 360), tmp)
@@ -72,14 +78,19 @@ def verify(app, window):
 
 
 def main():
-    # Use only package binaries and Windows system utilities.
-    windows = Path(os.environ["SystemRoot"])
-    os.environ["PATH"] = os.pathsep.join(map(str, (APP, windows / "System32", windows)))
+    if MAC:
+        os.environ["PATH"] = os.pathsep.join([str(APP), "/usr/bin", "/bin", "/usr/sbin"])
+    else:
+        windows = Path(os.environ["SystemRoot"])
+        os.environ["PATH"] = os.pathsep.join(map(str, (APP, windows / "System32", windows)))
     for key in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QPA_PLATFORM"):
         os.environ.pop(key, None)
+    if MAC:
+        os.environ["QT_PLUGIN_PATH"] = str(APP / "packages/PySide6/Qt/plugins")
     os.environ["OMP_NUM_THREADS"] = "4"
     from . import media
-    media.OUTPUT = BASE / "recordings"
+    if not MAC:
+        media.OUTPUT = BASE / "recordings"
     from .app import QApplication, Studio
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
@@ -92,6 +103,11 @@ def main():
 
 
 if __name__ == "__main__":
+    if MAC and "--verify" in sys.argv:
+        import tempfile
+        USER.mkdir(parents=True, exist_ok=True)
+        BASE = Path(tempfile.mkdtemp(prefix="verify-", dir=USER))
+    BASE.mkdir(parents=True, exist_ok=True)
     sys.stdout = sys.stderr = (BASE / "BobCam.log").open("w", encoding="utf8", buffering=1)
     try:
         sys.exit(main())

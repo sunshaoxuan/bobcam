@@ -13,4 +13,6 @@ BobCam 新增统一桌面窗口、音频采集与变声、录制器、便携启�
 | [FFmpeg](https://ffmpeg.org/legal.html) | 许可依赖具体构建选项。检查所用版本的 LICENSE 和编译配置。 |
 | [Qt for Python](https://doc.qt.io/qtforpython-6/licenses.html) | 按实际选用模块及发行方式遵守对应许可。 |
 
+Intel Mac 版本从 [VCClient 3.0.2 源码](https://github.com/w-okada/voice-changer/tree/v.3.0.2/src/engines/rvc) 构建 CPU 核心，随本地包保留 MIT 许可。Mac 构建另使用 [Python Build Standalone](https://github.com/astral-sh/python-build-standalone) 和 [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) 的目标平台组件，分发前需复核各自的第三方许可及 FFmpeg 构建选项。
+
 这份说明用于识别依赖和许可边界，不授予第三方肖像、声音或模型权利。仅使用已授权素材，不冒充他人或误导受众。

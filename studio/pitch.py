@@ -1,6 +1,6 @@
 """Fixed-size streaming adapter to Signalsmith Stretch."""
 import ctypes as ct
-from pathlib import Path
+from .platforms import STRETCH
 import weakref
 
 import numpy as np
@@ -8,7 +8,7 @@ import numpy as np
 
 class Pitch:
     def __init__(self, rate):
-        lib = ct.CDLL(str(Path(__file__).resolve().parents[1] / "models/stretch.dll"))
+        lib = ct.CDLL(str(STRETCH))
         pcm = np.ctypeslib.ndpointer(dtype=np.float32, ndim=1, flags="C_CONTIGUOUS")
         lib.pitch_create.argtypes = [ct.c_int]
         lib.pitch_create.restype = ct.c_void_p

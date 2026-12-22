@@ -2,20 +2,26 @@
 
 using Effect = signalsmith::stretch::SignalsmithStretch<float>;
 
+#ifdef _WIN32
+#define BOBCAM_EXPORT __declspec(dllexport)
+#else
+#define BOBCAM_EXPORT __attribute__((visibility("default")))
+#endif
+
 extern "C" {
-__declspec(dllexport) Effect *pitch_create(int rate) {
+BOBCAM_EXPORT Effect *pitch_create(int rate) {
     auto *effect = new Effect();
     effect->presetDefault(1, rate);
     return effect;
 }
-__declspec(dllexport) int pitch_delay(Effect *effect) {
+BOBCAM_EXPORT int pitch_delay(Effect *effect) {
     return effect->inputLatency() + effect->outputLatency();
 }
-__declspec(dllexport) void pitch_run(Effect *effect, float *in, float *out, int n, float pitch) {
+BOBCAM_EXPORT void pitch_run(Effect *effect, float *in, float *out, int n, float pitch) {
     effect->setTransposeSemitones(pitch);
     effect->process(&in, n, &out, n);
 }
-__declspec(dllexport) void pitch_free(Effect *effect) {
+BOBCAM_EXPORT void pitch_free(Effect *effect) {
     delete effect;
 }
 }

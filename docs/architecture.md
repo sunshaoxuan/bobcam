@@ -24,6 +24,8 @@ flowchart LR
 | [portable/launcher.c](../portable/launcher.c) | Windows GUI 入口，加载随包的 Python 3.11 与隔离路径 |
 | [studio/portable.py](../studio/portable.py) | 调整便携录制目录、日志、自检与程序启动 |
 
+Mac 入口、芯片差异、权限及用户目录参见 [macOS 文档](macos.md)。Intel Mac 通过原生 C API 变声，其他平台使用本机服务。
+
 ## 同步机制
 
 使用单调时钟记录采集时刻。视频编码队列上限为四帧，过载时优先保持预览响应。录制器按 30 FPS 时间轴重复前帧以补足间隔。模型运算速度以界面显示为准。

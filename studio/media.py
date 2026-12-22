@@ -17,10 +17,11 @@ from scipy.signal import resample_poly
 from PySide6.QtCore import Signal, QThread
 from PySide6.QtGui import QImage
 
-from .face import FaceEngine, ROOT
-from .voice import Voice, BLOCK, RATE
+from .face import FaceEngine
+from .platforms import MAC, RECORDINGS, FLAGS, camera_backend, hardware_encoder
+from .voice import voice_engine, BLOCK, RATE
 
-OUTPUT = ROOT / "recordings"
+OUTPUT = RECORDINGS
 FPS = 30
 
 
@@ -43,12 +44,12 @@ class Options:
 
 
 def encoder_args(size):
-    nvenc = ["-c:v", "h264_nvenc", "-preset", "p2", "-cq", "20", "-b:v", "0"]
+    hardware = hardware_encoder()
     check = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
                             "-i", "color=size=%dx%d" % size, "-frames:v", "1",
-                            *nvenc, "-f", "null", "-"], capture_output=True,
-                           creationflags=subprocess.CREATE_NO_WINDOW)
-    return nvenc if not check.returncode else ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18"]
+                            *hardware, "-f", "null", "-"], capture_output=True,
+                           creationflags=FLAGS)
+    return hardware if not check.returncode else ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18"]
 
 
 class Recorder:
@@ -69,7 +70,7 @@ class Recorder:
             *codec, "-pix_fmt",
             "yuv420p", str(self.video)], stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW)
+            creationflags=FLAGS)
 
         self.audio = wave.open(str(self.wav), "wb")
         self.audio.setparams((1, 2, RATE, 0, 'NONE', ''))
@@ -149,7 +150,7 @@ class Recorder:
             args += ["-t", str(self.count / FPS), "-c:v", "copy", "-movflags", "+faststart"]
             staging = Path(self.tmp.name) / "output.mp4"
             subprocess.run(args + [str(staging)], check=True, capture_output=True,
-                           stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+                           stdin=subprocess.DEVNULL, creationflags=FLAGS)
             staging.rename(self.final)
             return self.final
         finally:
@@ -225,19 +226,22 @@ class Session(QThread):
         o = self.o
         demo = o.camera == -1 and not o.video
         face = voice = virtual = None
+        if MAC:
+            from .mac_permissions import authorize
+            authorize(not demo and not o.video, o.mic not in (None, -1), self.stop)
         if o.portrait:
             self.status.emit("加载人脸模型")
             face = FaceEngine(o.portrait)
         audio = o.mic is not None
         if audio and o.model:
             self.status.emit("正在加载 RVC 音色与共享模型")
-            voice = stack.enter_context(Voice())
+            voice = stack.enter_context(voice_engine())
             voice.start(o.model, o.pitch, self.stop)
             self.latency = voice.latency
         if self.stop.is_set():
             return
         if not demo:
-            cap = cv2.VideoCapture(o.video) if o.video else cv2.VideoCapture(o.camera, cv2.CAP_DSHOW)
+            cap = cv2.VideoCapture(o.video) if o.video else cv2.VideoCapture(o.camera, camera_backend(cv2))
             stack.callback(cap.release)
             if not cap.isOpened():
                 raise RuntimeError("打不开视频源，请检查文件或设备权限")

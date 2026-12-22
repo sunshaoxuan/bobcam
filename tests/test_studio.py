@@ -7,13 +7,13 @@ import subprocess
 import numpy as np
 import pytest
 
-from studio.face import ROOT
+from studio.platforms import STRETCH
 from studio.media import Recorder, resample
 from studio.pitch import Pitch
 from studio.voice import BLOCK, RATE, Voice
 
 
-@pytest.mark.skipif(not (ROOT / "models/stretch.dll").exists(), reason="build stretch first")
+@pytest.mark.skipif(not STRETCH.exists(), reason="build stretch first")
 @pytest.mark.parametrize("note,target", [(-12, 110), (0, 220), (12, 440)])
 def test_pitch(note, target):
     effect = Pitch(RATE)
@@ -71,7 +71,7 @@ def test_recording_timing(tmp_path):
     assert list(tmp_path.iterdir()) == [out]
 
 
-@pytest.mark.skipif(not (ROOT / "models/stretch.dll").exists(), reason="build stretch first")
+@pytest.mark.skipif(not STRETCH.exists(), reason="build stretch first")
 def test_stopping_drains_microphone_queue(monkeypatch):
     from types import SimpleNamespace
     from time import monotonic
