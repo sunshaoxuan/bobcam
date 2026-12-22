@@ -1,0 +1,22 @@
+QMainWindow, QDialog { background:#10141c; }
+QWidget {font: 13px "Microsoft YaHei UI"; color:#e6edf6;}
+QFrame#panel {background:#191f2a; border:1px solid #2b3443; border-radius:14px;}
+QPushButton,QComboBox {background:#222b39;border:1px solid #354052;
+    border-radius:7px;padding:6px 11px; min-height:17px;}
+QComboBox {background:#121923; padding-right:18px}
+QComboBox QAbstractItemView {background:#222b39; selection-background-color:#325a60; padding:5px}
+QPushButton:hover,QComboBox:hover {border-color:#64c9b2;background:#283645;}
+QPushButton:pressed {background:#385163;}
+QPushButton#play,QPushButton#record {min-height:35px; font-weight:bold; font-size:15px; border-radius:10px}
+QPushButton#play {background:#68e5c2; color:#0a2825; border:0;}
+QPushButton#play:hover {background:#90f4d9;}
+QPushButton#record {color:#ff98a3;background:#32222d;border-color:#583640}
+QPushButton#record:hover {background:#502b37;}
+QPushButton:disabled,QComboBox:disabled,QPushButton#record:disabled,QCheckBox:disabled {color:#8592a5;}
+QSlider {min-height:20px;}
+QSlider::groove:horizontal {height:4px;background:#354052;border-radius:2px}
+QSlider::sub-page:horizontal {background:#68e5c2;border-radius:2px}
+QSlider::handle:horizontal {background:#dcfff4;width:12px;margin:-4px 0;border-radius:6px}
+QProgressBar {background:#303b4a;border:0;border-radius:3px}
+QProgressBar::chunk {background:#68e5c2;border-radius:3px}
+QCheckBox {spacing:8px;color:#b2c1d3}
