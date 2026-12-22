@@ -67,3 +67,10 @@ install.bat
 *.icns
 *.so
 *.partial
+
+*.pkg
+*.key
+*.pem
+*.p12
+*.bundle
+.bobcam-update-*/

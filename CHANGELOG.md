@@ -1,5 +1,11 @@
 # BobCam 更新记录
 
+## 1.2.0
+
+- 新增 macOS 14 及以上 Intel 与 Apple Silicon 两种当前用户安装包。
+- Windows x64 便携版和两个 Mac 版本支持启动时后台检查签名清单，退出时更新，保留旧程序供回退。
+- 旧版本须先手动安装本版。自动更新依赖已发布的稳定清单和整包，Mac 尚需签名、公证和真机验收。
+
 ## 1.1.0
 
 - 新增 Apple Silicon 与 Intel Mac 两种 macOS 14+ 交叉构建目标，保留 Windows x64。

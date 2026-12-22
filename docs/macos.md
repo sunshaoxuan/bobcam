@@ -2,7 +2,7 @@
 
 ## 下载包与设备
 
-选择与本机架构一致的 ZIP，使用 Finder 解压后把 BobCam.app 放入“应用程序”。在“关于本机”查看芯片或处理器。两版均以 macOS 14 为最低目标系统，包含本地 Python、Qt、FFmpeg、换脸模型和变调库。当前为交叉构建测试版，未进行 Developer ID 签名或 Apple 公证，尚未在 Mac 实机验收。若系统阻止启动，请使用可信、经过签名的构建，不建议关闭系统安全设置。
+首次安装请双击与本机架构一致的 .pkg，目标是当前用户的 ~/Applications/BobCam.app。若之前手动放在 /Applications，请退出旧版并确认打开的是新位置。ZIP 也可用 Finder 解压后放到 ~/Applications，保留 BobCam.app 原名。在“关于本机”查看芯片或处理器。两版均以 macOS 14 为最低目标系统，包含本地 Python、Qt、FFmpeg、换脸模型和变调库。当前为交叉构建测试版，未进行 Developer ID 签名或 Apple 公证，尚未在 Mac 实机验收。若系统阻止启动，请使用可信、经过签名的构建，不建议关闭系统安全设置。
 
 | 架构 | 适用机器 | AI 变声 |
 | --- | --- | --- |
@@ -50,7 +50,11 @@ foreach ($arch in "arm64","x86_64") {
 在已允许运行的测试机上启动应用并检查测试画面、音量表及停止操作。终端可运行以下自检：
 
 ```sh
-/Applications/BobCam.app/Contents/MacOS/BobCam --verify
+~/Applications/BobCam.app/Contents/MacOS/BobCam --verify
 ```
 
 查看用户数据目录中新建的 verify-* 子目录。核对 check.json 的版本、推理后端与路径、preview.png 以及 check.mp4 的音视频轨道。Intel 机可预先在用户数据目录放入已授权的 verify.pth。缺少该文件时自检会明确标记未测 AI 变声。另需在真机上确认授权、录制、实际口型同步、耳机监听、虚拟设备以及长时间运行。静态架构检查不能证明这些行为。
+
+## 安装与自动更新
+
+从 1.2.0 起，启动时后台检查签名清单，下载完整的对应架构 ZIP，正常退出后更新。请保持应用所在目录可写。把 update-url.txt 放到用户数据目录可指定 HTTPS 清单地址，写入 off 可关闭。安装包、更新发布和恢复方式见 [版本指南](versioning.md)。

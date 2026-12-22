@@ -99,7 +99,13 @@ def main():
     if "--verify" in sys.argv:
         verify(app, window)
         return 0
-    return app.exec()
+    from .updates import Updater
+    updater = Updater()
+    updater.start()
+    result = app.exec()
+    if result == 0:
+        updater.finish()
+    return result
 
 
 if __name__ == "__main__":
