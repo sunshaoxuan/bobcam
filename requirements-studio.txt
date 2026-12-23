@@ -10,7 +10,7 @@ flatbuffers==26.12.11
 idna==3.22
 imageio==2.39.0
 iniconfig==2.3.1
-insightface==1.0.1
+insightface==2.2
 joblib==1.6.0
 lazy-loader==0.6
 ml-dtypes==0.7.0
