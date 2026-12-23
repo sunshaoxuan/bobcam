@@ -11,7 +11,7 @@ flatbuffers==26.12.11
 humanfriendly==10.1
 idna==3.22
 imageio-ffmpeg==0.8.2
-insightface==1.0.1
+insightface==2.2
 joblib==1.6.0
 lazy-loader==0.6
 ml_dtypes==0.7.0
