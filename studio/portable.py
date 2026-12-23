@@ -28,6 +28,13 @@ def verify(app, window):
 
     assert Path(shutil.which("ffmpeg")).resolve() == APP / ("ffmpeg" if MAC else "ffmpeg.exe")
     assert all(Path(p).resolve().is_relative_to(APP) for p in sys.path), sys.path
+    if MAC:
+        # Studio.devices reports enumeration errors in the UI and leaves the
+        # test input available. Fail self-test on loader errors even in that case.
+        import AVFoundation as av
+        from cv2_enumerate_cameras import enumerate_cameras
+        assert av.AVCaptureDevice and av.AVMediaTypeAudio and av.AVMediaTypeVideo
+        camera_count = len(list(enumerate_cameras(cv2.CAP_AVFOUNDATION)))
     assert window.camera.currentData() == -1 and window.mic.currentData() == -1
     window.play.click()
     deadline = time.monotonic() + 25
@@ -73,6 +80,8 @@ def verify(app, window):
         path.rename(target)
     report = dict(version=app.applicationVersion(), video=engine.device, rvc=backend, peak=float(max(abs(outputs[-1]))),
                   paths=sys.path, frames=recorder.count)
+    if MAC:
+        report["camera_count"] = camera_count
     (BASE / "check.json").write_text(json.dumps(report, ensure_ascii=False), encoding="utf8")
     window.close()
 

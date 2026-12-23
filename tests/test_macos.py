@@ -67,3 +67,26 @@ def test_request_selected_device_only(monkeypatch):
     with pytest.raises(PermissionError):
         authorize(False, True, stop)
     assert asked == ["camera"]
+
+
+@pytest.mark.parametrize("ordinal", [1, 2, 0, 254])
+def test_intel_coremedia_symbol_provider(ordinal):
+    import struct
+    from portable.verify_mac import check_core_media, CORE_MEDIA
+
+    name = b"_CMVideoFormatDescriptionCreateFromH264ParameterSets"
+    binary = b"FAT!" + struct.pack("<IBBHQ", 0, 1, 0, ordinal << 8, 0) + name + b"\0"
+    cmd = SimpleNamespace(get_cmd_name=lambda: "LC_SYMTAB")
+    table = SimpleNamespace(nsyms=1, symoff=0, stroff=16)
+    swift = "@rpath/libswiftCoreMedia.dylib"
+    header = SimpleNamespace(offset=4, commands=[(cmd, table, None)],
+                             walkRelocatables=lambda: [(9, "load_dylib", CORE_MEDIA),
+                                                        (10, "load_dylib", swift)])
+    if ordinal == 1:
+        assert check_core_media(header, binary, "_CoreMedia") == {name: CORE_MEDIA}
+    else:
+        with pytest.raises(ValueError, match="wrong library"):
+            check_core_media(header, binary, "_CoreMedia")
+    header.walkRelocatables = lambda: [(9, "load_dylib", swift)]
+    with pytest.raises(ValueError, match="no direct"):
+        check_core_media(header, binary, "_CoreMedia")

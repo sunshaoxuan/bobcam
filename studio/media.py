@@ -18,7 +18,8 @@ from PySide6.QtCore import Signal, QThread
 from PySide6.QtGui import QImage
 
 from .face import FaceEngine
-from .platforms import MAC, RECORDINGS, FLAGS, camera_backend, hardware_encoder
+from .platforms import MAC, RECORDINGS, FLAGS, hardware_encoder
+from .routes import Route, Microphone, VideoInput
 from .voice import voice_engine, BLOCK, RATE
 
 OUTPUT = RECORDINGS
@@ -112,7 +113,9 @@ class Recorder:
             self.first_audio = stamp
         # Insert silence after missed capture blocks, never compress a long gap.
         missing = round((stamp - self.first_audio) * RATE) - self.samples
-        if missing > len(pcm) // 2:
+        if missing < -round(.008 * RATE):
+            pcm = pcm[-missing:]
+        if missing > round(.008 * RATE):
             self.audio.writeframesraw(bytes(missing * 2))
             self.samples += missing
         self.audio.writeframesraw((pcm * 32767).astype("<i2").tobytes())
@@ -190,6 +193,7 @@ def resample(data, count):
 class Session(QThread):
     status = Signal(str)
     error = Signal(str)
+    rejected = Signal(str, object, object, str)
     saved = Signal(str)
     meter = Signal(float, float)
     stats = Signal(float, str)
@@ -197,6 +201,10 @@ class Session(QThread):
     def __init__(self, options):
         super().__init__()
         self.o = options
+        self.change_lock = threading.Lock()
+        self.desired = dict(source=options.video or options.camera, mic=options.mic,
+                            monitor=options.monitor, model=options.model, portrait=options.portrait,
+                            virtual=options.virtual, size=options.size)
         cv2.setNumThreads(3)
         self.stop = threading.Event()
         self.preview = self.failure = self.recorder = None
@@ -213,8 +221,7 @@ class Session(QThread):
         if self.recorder:
             self.status.emit("正在封装 MP4")
             try:
-                output = self.recorder.finish(self.o.delay / 1000 - self.latency,
-                                              discard=False)
+                output = self.recorder.finish(0)
                 if output:
                     self.saved.emit(str(output))
             except Exception as exc:
@@ -222,88 +229,112 @@ class Session(QThread):
         if self.failure:
             self.error.emit(str(self.failure))
 
+    def choose(self, name, value):
+        with self.change_lock:
+            self.desired[name] = value
+
+    def reject(self, name, requested, previous, error):
+        with self.change_lock:
+            if self.desired[name] != requested:
+                return
+            self.desired[name] = previous
+        self.rejected.emit(name, requested, previous, str(error))
+
+    def permission(self, camera, mic):
+        if MAC and (camera or mic):
+            from .mac_permissions import authorize
+            try:
+                authorize(camera, mic, self.stop, self.status.emit)
+            finally:
+                self.status.emit("录制中" if self.o.record else "预览中")
+
     def loop(self, stack):
         o = self.o
-        demo = o.camera == -1 and not o.video
-        face = voice = virtual = None
-        if MAC:
-            from .mac_permissions import authorize
-            authorize(not demo and not o.video, o.mic not in (None, -1), self.stop)
+
+        def video(source, resources):
+            if source == -1:
+                return None
+            self.permission(isinstance(source, int), False)
+            return VideoInput(source, self.desired["size"], FPS, resources)
+
+        def output(enabled, resources):
+            if enabled:
+                import pyvirtualcam
+                size = self.desired["size"]
+                device = resources.enter_context(pyvirtualcam.Camera(*size, fps=FPS,
+                                                   fmt=pyvirtualcam.PixelFormat.BGR))
+                return device, size
+
+        def portrait(path, resources):
+            return FaceEngine(path) if path else None
+
         if o.portrait:
             self.status.emit("加载人脸模型")
-            face = FaceEngine(o.portrait)
-        audio = o.mic is not None
-        if audio and o.model:
-            self.status.emit("正在加载 RVC 音色与共享模型")
-            voice = stack.enter_context(voice_engine())
-            voice.start(o.model, o.pitch, self.stop)
-            self.latency = voice.latency
+        face = Route(stack, self, "portrait", o.portrait, portrait, background=True)
+        source = Route(stack, self, "source", o.video or o.camera, video)
+        virtual = Route(stack, self, "virtual", o.virtual, output)
         if self.stop.is_set():
             return
-        if not demo:
-            cap = cv2.VideoCapture(o.video) if o.video else cv2.VideoCapture(o.camera, camera_backend(cv2))
-            stack.callback(cap.release)
-            if not cap.isOpened():
-                raise RuntimeError("打不开视频源，请检查文件或设备权限")
-            if o.video:
-                rate = cap.get(cv2.CAP_PROP_FPS) or FPS
-            else:
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, o.size[0])
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, o.size[1])
-                cap.set(cv2.CAP_PROP_FPS, FPS)
-        if o.virtual:
-            import pyvirtualcam
-            virtual = stack.enter_context(pyvirtualcam.Camera(*o.size, fps=FPS,
-                                          fmt=pyvirtualcam.PixelFormat.BGR))
+        initial_voice = None
+        if o.model and o.mic is not None:
+            self.status.emit("正在加载 RVC 音色与共享模型")
+            initial_voice = voice_engine()
+            with ExitStack() as preparation:
+                preparation.enter_context(initial_voice)
+                initial_voice.start(o.model, o.pitch, self.stop)
+                # Transfer lifetime to the audio route after startup.
+                voice_resources = preparation.pop_all()
+                stack.callback(voice_resources.close)
+                initial_voice = (initial_voice, voice_resources)
+        if self.stop.is_set():
+            return
         if o.record:
             self.recorder = Recorder(o.size)
-        if audio:
-            import sounddevice  # noqa: F401 (initialize PortAudio before the capture clock)
         origin = monotonic()
-        if audio:
-            worker = threading.Thread(target=self.sound_loop, args=(voice, origin))
-            worker.start()
-            stack.callback(worker.join)
-            stack.callback(self.stop.set)
+        worker = threading.Thread(target=self.sound_loop, args=(initial_voice, origin))
+        worker.start()
+        stack.callback(worker.join)
+        stack.callback(self.stop.set)
         last, n = origin, 0
         self.status.emit("录制中" if o.record else "预览中")
         index = 0
         while not self.stop.is_set():
-            if demo:
+            if source.poll():
+                origin, index = monotonic(), 0
+            face.poll()
+            virtual.poll()
+            size = o.size if o.record else self.desired["size"]
+            video_in = source.value
+            if video_in is None:
                 if self.stop.wait(max(0, origin + index / FPS - monotonic())):
                     break
                 index += 1
-                frame = test_card(o.size, monotonic() - origin)
+                frame = test_card(size, monotonic() - origin)
             else:
-                if o.video:
-                    if self.stop.wait(max(0, origin + index / rate - monotonic())):
-                        break
-                    lag = int((monotonic() - origin) * rate) - index
-                    for _ in range(max(0, lag)):
-                        if not cap.grab():
-                            break
-                        index += 1
-                    index += 1
-                ok, frame = cap.read()
-                if not ok and o.video and index > 1:
+                if video_in.file:
+                    wait = origin + index / video_in.rate - monotonic()
+                    if wait > 0:
+                        self.stop.wait(min(wait, .04))
+                        continue
+                frame, index = video_in.read(monotonic() - origin, index)
+                if frame is None:
                     break
-                if not ok:
-                    raise RuntimeError("摄像头已断开")
             stamp = monotonic()
-            if frame.shape[1::-1] != o.size:
-                w, h = o.size
+            if frame.shape[1::-1] != size:
+                w, h = size
                 scale = max(w / frame.shape[1], h / frame.shape[0])
                 frame = cv2.resize(frame, None, fx=scale, fy=scale)
                 x, y = (frame.shape[1]-w)//2, (frame.shape[0]-h)//2
                 frame = np.ascontiguousarray(frame[y:y+h, x:x+w])
-            state = "测试信号" if demo else "原画"
-            if face:
-                frame, found = face.apply(frame, o.strength/100)
-                state = "换脸 · " + face.device if found else "未检测到脸 · 原画"
+            state = "测试信号" if video_in is None else "原画"
+            if face.value and video_in is not None:
+                frame, found = face.value.apply(frame, o.strength/100)
+                state = "换脸 · " + face.value.device if found else "未检测到脸 · 原画"
             if self.recorder:
                 self.recorder.push(frame, stamp)
-            if virtual:
-                virtual.send(frame)
+            if virtual.value:
+                device, negotiated = virtual.value
+                device.send(frame if negotiated == size else cv2.resize(frame, negotiated))
             thumb = cv2.resize(frame, (960, 540))
             self.preview = QImage(thumb.data, 960, 540, thumb.strides[0],
                                   QImage.Format.Format_BGR888).copy()
@@ -312,96 +343,154 @@ class Session(QThread):
                 self.stats.emit(n / (stamp - last), state)
                 last, n = stamp, 0
 
-    def sound_loop(self, voice, origin):
+    def sound_loop(self, initial_voice, origin):
         try:
             with ExitStack() as stack:
-                import sounddevice as sd
-                o = self.o
-                block = BLOCK if voice else 1920
-                step = block / RATE
-                mic = speaker = None
-                if o.mic != -1:
-                    inp = device_params(sd, o.mic, "input", step)
-                    pending = queue.Queue(maxsize=6)
-                    dropped = threading.Event()
-
-                    def capture(data, frames, timing, status):
-                        if self.stop.is_set():
-                            return
-                        if status.input_overflow:
-                            dropped.set()
-                        if pending.full():
-                            try:
-                                pending.get_nowait()
-                                dropped.set()
-                            except queue.Empty:
-                                pass
-                        age = timing.currentTime - timing.inputBufferAdcTime
-                        stamp = monotonic() - (age if 0 < age < 2 else step)
-                        pending.put_nowait((data.copy(), stamp))
-
-                    mic = stack.enter_context(sd.InputStream(callback=capture, **inp))
-                if o.monitor is not None:
-                    out = device_params(sd, o.monitor, "output", step)
-                    speaker = stack.enter_context(sd.OutputStream(**out))
-                effect = None
-                if not voice or not voice.has_f0:
-                    effect = Pitch(RATE)
-                    self.latency += effect.latency
-                def convert(pcm):
-                    if voice:
-                        pcm = voice.convert(pcm, o.pitch)
-                    if effect:
-                        pcm = effect.process(pcm, o.pitch)
-                    return np.clip(pcm * 10**(o.gain/20), -1, 1)
-
-                index = 0
-                end = None
-                while True:
-                    if self.stop.is_set() and end is None:
-                        end = monotonic()
-                        if mic:
-                            mic.stop()
-                        if not self.recorder:
-                            break
-                    if mic:
-                        if end is not None and pending.empty():
-                            break
-                        try:
-                            data, stamp = pending.get(timeout=.1)
-                        except queue.Empty:
-                            if end is None and not mic.active:
-                                raise RuntimeError("麦克风已断开")
-                            continue
-                        if dropped.is_set():
-                            self.status.emit("音频输入丢块，请降低负载")
-                            dropped.clear()
-                        pcm = resample(data.mean(axis=1), block)
-                    else:
-                        stamp = origin + index * step
-                        if end is not None and stamp >= end:
-                            break
-                        if self.stop.wait(max(0, stamp + step - monotonic())) and not self.recorder:
-                            break
-                        t = (np.arange(block) + index * block) / RATE
-                        pcm = (.13*np.sin(2*np.pi*220*t)).astype(np.float32)
-                    index += 1
-                    peak = float(np.max(np.abs(pcm)))
-                    pcm = convert(pcm)
-                    self.meter.emit(peak, float(np.max(np.abs(pcm))))
-                    if self.recorder:
-                        self.recorder.sound(pcm, stamp)
-                    if speaker and end is None:
-                        output = resample(pcm, out["blocksize"])
-                        speaker.write(np.repeat(output[:, None], out["channels"], axis=1))
-                # Drain the algorithmic delay without collecting additional live audio.
-                if self.recorder and index:
-                    remaining = round(self.latency * RATE)
-                    while remaining > 0:
-                        stamp += step
-                        tail = convert(np.zeros(block, np.float32))[:remaining]
-                        self.recorder.sound(tail, stamp)
-                        remaining -= len(tail)
+                self.audio(stack, initial_voice, origin)
+        except InterruptedError:
+            pass
         except Exception as exc:
             self.failure = exc
             self.stop.set()
+
+    def audio(self, stack, initial_voice, origin):
+        o = self.o
+        chunk = 1920
+        step = chunk / RATE
+
+        def microphone(index, resources):
+            if index in (None, -1):
+                return None
+            self.permission(False, True)
+            import sounddevice as sd
+            return Microphone(sd, device_params(sd, index, "input", step), resources, self.stop)
+
+        def monitor(index, resources):
+            if index is not None:
+                import sounddevice as sd
+                params = device_params(sd, index, "output", step)
+                return resources.enter_context(sd.OutputStream(**params)), params
+
+        def tone(path, resources):
+            if not path:
+                return None
+            nonlocal initial_voice
+            if initial_voice is not None and path == o.model:
+                voice, owner = initial_voice
+                initial_voice = None
+                resources.callback(owner.close)
+                return voice
+            engine = resources.enter_context(voice_engine())
+            engine.start(path, o.pitch, self.stop)
+            return engine
+
+        mic = Route(stack, self, "mic", o.mic, microphone)
+        speaker = Route(stack, self, "monitor", o.monitor, monitor)
+        model = Route(stack, self, "model", o.model, tone, background=True)
+        if o.mic == -1:
+            origin = monotonic()
+        effect = None
+        index = 0
+        end = None
+        parts = []
+        stamp = origin
+        used = False
+
+        def convert(pcm):
+            voice = model.value
+            if voice:
+                pcm = voice.convert(pcm, o.pitch)
+            if effect:
+                pcm = effect.process(pcm, o.pitch)
+            return np.clip(pcm * 10**(o.gain/20), -1, 1)
+
+        def save(pcm, when):
+            if self.recorder:
+                self.recorder.sound(pcm, when + o.delay / 1000 - self.latency)
+
+        def drain():
+            if not self.recorder or not used:
+                return
+            remaining = round(self.latency * RATE)
+            when = stamp + block / RATE
+            while remaining > 0:
+                tail = convert(np.zeros(block, np.float32))[:remaining]
+                save(tail, when)
+                when += len(tail) / RATE
+                remaining -= len(tail)
+
+        reset = True
+        while True:
+            if self.stop.is_set() and end is None:
+                end = monotonic()
+                if mic.value:
+                    mic.value.stream.stop()
+                if not self.recorder:
+                    break
+            if end is None:
+                if mic.poll():
+                    # Do not pass audio from the old device into a new connection.
+                    parts.clear()
+                    origin, index = monotonic(), 0
+                    self.meter.emit(0, 0)
+                    reset = True
+                speaker.poll()
+                if not parts and model.poll():
+                    reset = True
+            if reset:
+                voice = model.value
+                block = BLOCK if voice else chunk
+                effect = None if voice and voice.has_f0 else Pitch(RATE)
+                self.latency = (voice.latency if voice else 0) + (effect.latency if effect else 0)
+                used = reset = False
+            if mic.key is None:
+                if end is not None:
+                    break
+                self.stop.wait(.025)
+                continue
+            if mic.value:
+                inp = mic.value
+                if end is not None and inp.pending.empty():
+                    break
+                try:
+                    data, when = inp.pending.get(timeout=.08)
+                except queue.Empty:
+                    if end is None and not inp.stream.active:
+                        raise RuntimeError("麦克风已断开")
+                    continue
+                if inp.dropped.is_set():
+                    self.status.emit("音频输入丢块，请降低负载")
+                    inp.dropped.clear()
+                data = resample(data.mean(axis=1), chunk)
+            else:
+                when = origin + index * step
+                if end is not None and when >= end:
+                    break
+                if self.stop.wait(max(0, when + step - monotonic())) and not self.recorder:
+                    break
+                t = (np.arange(chunk) + index * chunk) / RATE
+                data = (.13*np.sin(2*np.pi*220*t)).astype(np.float32)
+            index += 1
+            if not parts:
+                start = when
+            parts.append(data)
+            if len(parts) * chunk < block:
+                continue
+            stamp = start
+            pcm = np.concatenate(parts)
+            parts.clear()
+            peak = float(np.max(np.abs(pcm)))
+            pcm = convert(pcm)
+            used = True
+            self.meter.emit(peak, float(np.max(np.abs(pcm))))
+            save(pcm, stamp)
+            if speaker.value and end is None:
+                stream, params = speaker.value
+                output = resample(pcm, params["blocksize"] * (block // chunk))
+                stream.write(np.repeat(output[:, None], params["channels"], axis=1))
+        if self.recorder and parts:
+            stamp = start
+            tail = np.concatenate(parts)
+            save(convert(np.pad(tail, (0, block - len(tail)))), stamp)
+            used = True
+        drain()

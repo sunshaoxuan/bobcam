@@ -5,6 +5,8 @@ import os
 from pathlib import Path, PurePosixPath
 import plistlib
 import shutil
+import stat
+import subprocess
 import tempfile
 import threading
 import traceback
@@ -70,8 +72,21 @@ def download(url, limit, write):
         raise ValueError("Too many redirects")
 
 
+def framework_link(file, link):
+    # Only the three relative links created by portable.macos.restore_frameworks.
+    if file.name == "Current" and file.parent.name == "Versions":
+        valid = file.parent.parent.suffix == ".framework" and link == "A"
+    else:
+        valid = (file.parent.suffix == ".framework" and file.name in ("Resources", file.parent.stem)
+                 and link == "Versions/Current/" + file.name)
+    if not valid:
+        raise ValueError("Unexpected framework link")
+    file.symlink_to(link)
+
+
 def unpack(package, dest, target, expected, stop=None):
     mac = target.startswith("macOS-")
+    links = []
     with zipfile.ZipFile(package) as archive:
         if sum(i.file_size for i in archive.infolist()) > 3 * LIMIT:
             raise ValueError("Oversized archive")
@@ -89,10 +104,17 @@ def unpack(package, dest, target, expected, stop=None):
                 continue
             file = dest.joinpath(*(path.parts if mac else path.parts[1:]))
             file.parent.mkdir(parents=True, exist_ok=True)
+            if stat.S_ISLNK(entry.external_attr >> 16):
+                if not mac or entry.file_size > 255:
+                    raise ValueError("Unexpected link")
+                links.append((file, archive.read(entry).decode()))
+                continue
             with archive.open(entry) as src, file.open("xb") as out:
                 shutil.copyfileobj(src, out, 1024 * 1024)
             if mac and entry.external_attr >> 16 & 0o111:
                 file.chmod(0o755)
+    for file, link in links:
+        framework_link(file, link)
     base = dest / ("BobCam.app/Contents/Resources" if mac else "app")
     if (base / "VERSION").read_text().strip() != expected:
         raise ValueError("Version mismatch")
@@ -121,6 +143,9 @@ def prepare(stage, target, expected, asset, stop=None):
     if path.stat().st_size != asset["size"] or digest.hexdigest() != asset["sha256"]:
         raise ValueError("Update checksum mismatch")
     unpack(path, stage / "incoming", target, expected, stop)
+    if MAC and (ROOT.parent / "_CodeSignature/CodeResources").is_file():
+        subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict",
+                        stage / "incoming/BobCam.app"], check=True)
     path.unlink()
 
 

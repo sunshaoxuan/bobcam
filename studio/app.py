@@ -95,7 +95,6 @@ class Studio(QMainWindow):
                     min(760, self.screen().availableGeometry().height()-48))
         self.job = None
         self.closing = False
-        self.locked = []
         self.setStyleSheet(Path(__file__).with_name("studio.qss").read_text(encoding="utf8"))
         body = QWidget()
         self.setCentralWidget(body)
@@ -143,7 +142,11 @@ class Studio(QMainWindow):
                           "color:#a4b4c9; font-size:12px")
         self.note.setWordWrap(True)
         self.note.setMinimumHeight(36)
-        left.addWidget(self.note)
+        self.note.setTextFormat(Qt.TextFormat.PlainText)
+        self.copy_error = QPushButton("复制完整错误")
+        self.copy_error.clicked.connect(self.copy_details)
+        self.copy_error.hide()
+        row(left, (self.note, 1), self.copy_error)
         self.play = QPushButton("▶   开始预览")
         self.play.setObjectName("play")
         self.record = QPushButton("●   开始录制")
@@ -160,20 +163,19 @@ class Studio(QMainWindow):
         a = panel(right, 6)
         refresh = QPushButton("刷新设备")
         refresh.clicked.connect(self.devices)
-        self.locked.append(refresh)
+
         row(a, self.title("01    视频输入"), None, refresh)
         self.camera = self.combo(a, "来源")
         self.clip = QPushButton("选择本地视频")
         self.clip.clicked.connect(self.select_clip)
-        self.locked.append(self.clip)
+
         self.resolution = QComboBox()
         self.resolution.addItem("720p", (1280, 720))
         self.resolution.addItem("1080p", (1920, 1080))
-        self.locked.append(self.resolution)
         row(a, (self.clip, 1), self.resolution)
         self.virtual = QCheckBox("输出至虚拟摄像头（需已有驱动）")
         a.addWidget(self.virtual)
-        self.locked.append(self.virtual)
+
         b = panel(right, 7)
         b.addWidget(self.title("02    人脸替换"))
         self.face = self.combo(b, "照片")
@@ -194,8 +196,14 @@ class Studio(QMainWindow):
         self.slider(c, "音调", "pitch", -12, 12, 0, " 半音")
         self.slider(c, "增益", "gain", -24, 12, 0, " dB")
         self.slider(c, "录音延迟", "delay", -500, 500, 0, " ms")
-        self.locked.append(self.delay)
+
+        self.routes = dict(source=self.camera, mic=self.mic, monitor=self.sink,
+                           portrait=self.face, model=self.voice, size=self.resolution,
+                           virtual=self.virtual)
         self.devices()
+        for name, box in self.routes.items():
+            signal = box.toggled if box is self.virtual else box.currentIndexChanged
+            signal.connect(lambda _, key=name: self.route_changed(key))
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_frame)
         self.timer.start(33)
@@ -208,7 +216,7 @@ class Studio(QMainWindow):
         box = QComboBox()
         box.setMinimumWidth(80)
         box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.locked.append(box)
+
         row(layout, label(name), (box, 1))
         return box
 
@@ -230,7 +238,60 @@ class Studio(QMainWindow):
         setattr(self, attr, box)
         row(layout, label(name), (box, 1), text)
 
+    def show_note(self, text):
+        self.note.setText(text)
+        self.note.setToolTip("")
+        self.note.setStyleSheet("color:#a4b4c9;font-size:12px")
+        self.copy_error.hide()
+
+    def route_changed(self, key):
+        if not self.job or self.job.stop.is_set():
+            return
+        box = self.routes[key]
+        value = box.isChecked() if box is self.virtual else box.currentData()
+        self.job.choose(key, value)
+
+    def revert(self, key, requested, previous, reason):
+        box = self.routes[key]
+        current = box.isChecked() if box is self.virtual else box.currentData()
+        if current != requested:
+            return
+        blocked = box.blockSignals(True)
+        try:
+            if box is self.virtual:
+                box.setChecked(previous)
+            else:
+                box.setCurrentIndex(box.findData(previous))
+        finally:
+            box.blockSignals(blocked)
+        self.report_error("切换失败，已保留原设置。" + reason)
+
     def devices(self):
+        boxes = (self.camera, self.mic, self.sink)
+        selected = [(box.currentIndex(), box.currentData(), box.currentText()) for box in boxes]
+        files = [(self.camera.itemText(i), self.camera.itemData(i)) for i in range(self.camera.count())
+                 if isinstance(self.camera.itemData(i), str)]
+        for box in boxes:
+            box.blockSignals(True)
+        try:
+            self.discover()
+            for text, path in files:
+                self.camera.addItem(text, path)
+            for box, (index, value, text) in zip(boxes, selected):
+                if index >= 0:
+                    match = box.findData(value)
+                    if match < 0 and self.job:
+                        box.addItem(text, value)
+                        match = box.count() - 1
+                    if match >= 0:
+                        box.setCurrentIndex(match)
+        finally:
+            for box in boxes:
+                box.blockSignals(False)
+
+    def discover(self):
+        self.show_note("测试信号不会打开摄像头或麦克风。请仅使用已获授权的素材。")
+        errors = []
         for combo in (self.camera, self.mic, self.sink):
             combo.clear()
         self.camera.addItem("测试画面", -1)
@@ -244,7 +305,7 @@ class Studio(QMainWindow):
             if self.camera.count() == 1:
                 self.note.setText("未检测到摄像头。可用测试信号预览，或选择本地视频。声音取自右侧输入。")
         except Exception as exc:
-            self.note.setText(str(exc))
+            errors.append(f"摄像头枚举失败\n{exc}")
         try:
             import sounddevice as sd
             apis = sd.query_hostapis()
@@ -255,17 +316,19 @@ class Studio(QMainWindow):
                 if d["max_output_channels"]:
                     self.sink.addItem(name, d["index"])
         except Exception as exc:
-            self.note.setText(str(exc))
+            errors.append(f"音频设备枚举失败\n{exc}")
+        if errors:
+            self.report_error("\n".join(errors))
 
     def add_file_button(self, layout, box, title, filters):
         btn = QPushButton("＋  " + title)
-        self.locked.append(btn)
+
         layout.addWidget(btn)
         btn.clicked.connect(lambda: self.pick(box, title, filters))
 
     def select_clip(self):
         self.pick(self.camera, "选择本地视频", "视频 (*.mp4 *.mkv *.mov *.avi *.webm)")
-        self.note.setText("本地视频只提供画面。请在声音输入处选择麦克风、测试音或关闭输入。")
+        self.show_note("本地视频只提供画面。请在声音输入处选择麦克风、测试音或关闭输入。")
 
     def pick(self, box, title, filters):
         path, _ = QFileDialog.getOpenFileName(self, title, "", filters)
@@ -293,23 +356,21 @@ class Studio(QMainWindow):
                     pitch=self.pitch.value(), gain=self.gain.value(), strength=self.strength.value(),
                     delay=self.delay.value())
         if o.mic is None and (o.model or o.monitor is not None):
-            self.note.setText("要变声或监听，请先打开声音输入。")
-            return
-        if o.portrait and o.camera == -1 and not o.video:
-            self.note.setText("测试图案里没有人脸，请选择摄像头或包含人脸的视频。")
+            self.show_note("要变声或监听，请先打开声音输入。")
             return
         self.job = job = Session(o)
-        self.note.setText("未检测到人脸时输出原画。请仅使用已授权素材，监听建议使用耳机。")
-        self.note.setStyleSheet("color:#a4b4c9;font-size:12px")
-        for obj in self.locked + [self.record]:
-            obj.setEnabled(False)
+        self.show_note("未检测到人脸时输出原画。请仅使用已授权素材，监听建议使用耳机。")
+        self.record.setEnabled(False)
+        self.resolution.setEnabled(not record)
+        self.resolution.setToolTip("当前 MP4 分辨率在录制开始时确定" if record else "")
         self.play.setText("■   停止并保存" if record else "■   停止预览")
         self.show_status("正在启动")
         job.status.connect(self.show_status)
         job.stats.connect(self.show_stats)
         job.meter.connect(self.level)
-        job.saved.connect(lambda path: self.note.setText("已保存   " + Path(path).name))
+        job.saved.connect(lambda path: self.show_note("已保存   " + Path(path).name))
         job.error.connect(self.report_error)
+        job.rejected.connect(self.revert)
         job.finished.connect(self.done)
         job.start()
 
@@ -321,7 +382,19 @@ class Studio(QMainWindow):
         print(message, file=sys.stderr)
         self.note.setToolTip(message)
         self.note.setStyleSheet("color:#ff9a9a")
-        self.note.setText(message[:135])
+        if "_CoreMedia" in message or "Mac 媒体组件加载失败" in message:
+            summary = "Mac 媒体组件加载失败。请复制完整错误并检查 BobCam 版本。"
+        else:
+            summary = message.strip().splitlines()[0] if message.strip() else "设备或采集异常"
+            if len(summary) > 60:
+                summary = summary[:59] + "…"
+        self.note.setText(summary)
+        self.copy_error.setText("复制完整错误")
+        self.copy_error.show()
+
+    def copy_details(self):
+        QApplication.clipboard().setText(self.note.toolTip())
+        self.copy_error.setText("已复制")
 
     def show_stats(self, fps, name):
         self.fps.setText(f"{fps:.1f} FPS")
@@ -345,7 +418,8 @@ class Studio(QMainWindow):
         self.show_status("待机")
         self.show_stats(0, "等待输入")
         self.level(0, 0)
-        for obj in self.locked + [self.record, self.play]:
+        self.resolution.setToolTip("")
+        for obj in (self.resolution, self.record, self.play):
             obj.setEnabled(True)
         if self.closing:
             self.close()

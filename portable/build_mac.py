@@ -43,8 +43,13 @@ def compile_native(cpu, arch, target):
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(WORK / "cache"))
 
     def compile(tool, *args):
-        subprocess.run([zig, tool, "-target", cpu + "-macos.14.0", *args],
-                       env=env, cwd=ROOT, check=True)
+        if sys.platform == "darwin":
+            command = ["xcrun", "clang++" if tool == "c++" else "clang",
+                       "-arch", arch, "-mmacosx-version-min=14.0"]
+            args = ["-dynamiclib" if a == "-shared" else a for a in args]
+        else:
+            command = [zig, tool, "-target", cpu + "-macos.14.0"]
+        subprocess.run([*command, *args], env=env, cwd=ROOT, check=True)
 
     compile("cc", "-O2", "-Wl,-rpath,/usr/lib/swift", "portable/mac_launcher.c", "-o", target / "BobCam")
     compile("c++", "-std=c++17", "-O2", "-shared", "-I.tmp/mac/stretch",
@@ -69,7 +74,7 @@ def add(z, name, data, executable=False):
 def sources(z, directory, prefix, packages=False):
     for file in sorted(directory.rglob("*")):
         rel = file.relative_to(directory)
-        if not file.is_file() or set(rel.parts) & {"__pycache__", ".git", "tests", "test", ".github"}:
+        if file.name == ".lock" or not file.is_file() or set(rel.parts) & {"__pycache__", ".git", "tests", "test", ".github"}:
             continue
         if file.suffix.lower() in {".pyc", ".exe", ".dll", ".pyd", ".whl", ".lib", ".bat"}:
             continue
@@ -87,15 +92,26 @@ def sources(z, directory, prefix, packages=False):
         add(z, prefix + rel.as_posix(), file.read_bytes(), file.suffix in {".dylib", ".so"})
 
 
-def build(arch):
-    from PIL import Image, ImageDraw
-    from studio.version import VERSION
-
+def build(arch, models=ROOT / "models"):
     arm = arch == "arm64"
     cpu = "aarch64" if arm else "x86_64"
     target = WORK / arch
     target.mkdir(parents=True, exist_ok=True)
     packages = WORK / ("packages" if arm else "intel")
+    if sys.platform == "darwin":
+        # Fresh wheel tree on each native build. Keep other local builds intact.
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=target) as scratch:
+            return assemble(arch, models, cpu, target, Path(scratch) / "site")
+    return assemble(arch, models, cpu, target, packages)
+
+
+def assemble(arch, models, cpu, target, packages):
+    from PIL import Image, ImageDraw
+    from studio.version import VERSION
+    arm = arch == "arm64"
+    if not arm and (packages / "AVFAudio").exists():
+        raise RuntimeError("Stale Intel PyObjC files. Use an empty .tmp/mac/intel directory.")
     env = dict(os.environ, MACOSX_DEPLOYMENT_TARGET="14.0")
     subprocess.run(["uv", "pip", "install", "--python-platform", cpu + "-apple-darwin",
                     "--python-version", "3.11", "--only-binary", ":all:", "--target", packages,
@@ -133,7 +149,8 @@ def build(arch):
                      "models/buffalo_l/det_10g.onnx", "models/buffalo_l/w600k_r50.onnx",
                      "models/inswapper_128_fp16.onnx", "models/voice/data/shared/hubert_base.pt",
                      "models/voice/data/shared/rmvpe.pt"]:
-            add(z, RES + name, (ROOT / name).read_bytes())
+            file = models / name[7:] if name.startswith("models/") else ROOT / name
+            add(z, RES + name, file.read_bytes())
         add(z, RES + "models/libstretch.dylib", (target / "libstretch.dylib").read_bytes(), True)
         engine = RES + "models/voice/engine/"
         if arm:
@@ -144,12 +161,13 @@ def build(arch):
                     name = Path(file).name
                     if name in {"vcclient-server", "LICENSE.txt", "THIRD-PARTY-LICENSES.txt"}:
                         add(z, engine + name, vc.read(file), name == "vcclient-server")
-            add(z, RES + "models/voice/JVNV_F1.pth", (ROOT / "models/voice/JVNV_F1.pth").read_bytes())
+            add(z, RES + "models/voice/JVNV_F1.pth", (models / "voice/JVNV_F1.pth").read_bytes())
         else:
             add(z, engine + "libvoice.dylib", (target / "libvoice.dylib").read_bytes(), True)
             add(z, engine + "LICENSE.txt", (WORK / "voice-src/LICENSE").read_bytes())
     output.with_suffix(".partial").replace(output)
     print(output)
+    return output
 
 
 if __name__ == "__main__":
