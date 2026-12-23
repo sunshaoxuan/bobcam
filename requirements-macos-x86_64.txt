@@ -42,7 +42,7 @@ shiboken6==6.8.3
 sounddevice==0.5.6
 sympy==1.14.0
 threadpoolctl==3.8.0
-tifffile==2026.3.3
+tifffile==2026.12.12
 tqdm==4.70.2
 urllib3==2.8.1
 websockets==17.4

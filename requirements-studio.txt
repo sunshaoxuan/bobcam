@@ -41,7 +41,7 @@ sounddevice==0.5.6
 soundfile==0.14.0
 sympy==1.14.0
 threadpoolctl==3.8.0
-tifffile==2026.3.3
+tifffile==2026.12.12
 tqdm==4.70.2
 typing-extensions==4.16.0
 urllib3==2.8.1
